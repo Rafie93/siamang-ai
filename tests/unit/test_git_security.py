@@ -28,8 +28,9 @@ CLAUDE_CLI = SRC / "models" / "providers" / "claude_cli.py"
 REPO_CLIENT = SRC / "repos" / "client.py"
 GITHUB_ACCOUNT = SRC / "accounts" / "github.py"
 CLAUDE_ACCOUNT = SRC / "accounts" / "claude.py"
+DESKTOP = SRC / "desktop" / "folders.py"
 PROCESS_BOUNDARIES = {"git/client.py", "models/providers/claude_cli.py", "repos/client.py", "sandbox/runtime.py",
-                      "accounts/github.py", "accounts/claude.py"}
+                      "accounts/github.py", "accounts/claude.py", "desktop/folders.py"}
 SECRET = "ghp_GIT-ENV-SECRET-777"
 
 NETWORK_COMMANDS = ("push", "pull", "fetch", "clone", "ls-remote", "remote update", "remote show",
@@ -108,7 +109,7 @@ def test_only_the_named_boundaries_spawn_processes():
     assert subprocess_importers(_sources()) == PROCESS_BOUNDARIES
 
 
-@pytest.mark.parametrize("path", [CLIENT, CLAUDE_CLI, REPO_CLIENT, GITHUB_ACCOUNT])
+@pytest.mark.parametrize("path", [CLIENT, CLAUDE_CLI, REPO_CLIENT, GITHUB_ACCOUNT, DESKTOP])
 def test_every_subprocess_call_has_a_timeout_and_no_shell(path):
     assert subprocess_run_calls_without_timeout(path.read_text()) == []
     assert shell_violations(path.read_text()) == []

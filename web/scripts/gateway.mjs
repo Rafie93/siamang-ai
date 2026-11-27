@@ -8,7 +8,7 @@ export function permitted(method, path) {
     )
   return (
     method === 'POST' &&
-    /^\/v0\/(settings\/(models|documents|github|github\/disconnect|claude\/login|claude\/code)|tasks(?:\/tsk_[A-Za-z0-9]+\/(run|cancel|retry|design-decision|work-division|messages|agents\/[a-z]+\/chat|publish|design-edits\/send|documents\/[a-z_]+\/diagrams\/\d+))?|projects(?:\/prj_[A-Za-z0-9]+\/(features|clone|intake\/messages|intake\/approve|agents\/[a-z]+\/chat|drafts(?:\/dft_[A-Za-z0-9]+\/(messages|confirm|discard))?))?|approvals\/req_[A-Za-z0-9]+(?:\/reopen)?)$/.test(
+    /^\/v0\/(settings\/(models|documents|github|github\/disconnect|claude\/login|claude\/code)|tasks(?:\/tsk_[A-Za-z0-9]+\/(run|cancel|retry|design-decision|work-division|messages|agents\/[a-z]+\/chat|publish|design-edits\/send|documents\/[a-z_]+\/diagrams\/\d+))?|projects(?:\/prj_[A-Za-z0-9]+\/(features|clone|folder\/open|intake\/messages|intake\/approve|agents\/[a-z]+\/chat|drafts(?:\/dft_[A-Za-z0-9]+\/(messages|confirm|discard))?))?|approvals\/req_[A-Za-z0-9]+(?:\/reopen)?)$/.test(
       path,
     )
   )
@@ -83,7 +83,10 @@ export async function proxy(req, res, options) {
   const url = new URL(req.url, 'http://local')
   const path = url.pathname.slice(4)
   if (!permitted(req.method, path)) {
-    res.writeHead(404).end()
+    // Said plainly: a page newer than this running gateway calls routes it does not know until it is restarted.
+    res
+      .writeHead(404, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ error: { code: 'route_not_allowed' } }))
     return
   }
   if (path === STREAM) return proxyStream(req, res, options, url)

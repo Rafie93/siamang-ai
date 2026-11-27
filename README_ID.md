@@ -178,7 +178,7 @@ Untuk melihat-lihat tanpa model atau repo, pilih **▶ Mode demo** di halaman **
 | Variabel | Bawaan | Fungsi |
 |---|---|---|
 | `PORT` | `5180` | Port antarmuka |
-| `WEB_DATA` | `~/.siamang/web` | Database, kunci segel, dan clone proyeknya. Simpan di luar repo ini. |
+| `WEB_DATA` | `data/web` di folder Siamang | Database, kunci segel, dan workspace proyek (`data/web/workspaces/<project_id>`). `data/` tidak ikut Git. Data versi lama di `~/.siamang/web` dipindah otomatis ke sini saat `npm run dev`. |
 | `SIAMANG_ROOT` | folder induk | Lokasi backend |
 | `WEB_SANDBOX` | mati | `1` menambah proyek contoh, yang dibutuhkan test end-to-end |
 
@@ -213,7 +213,7 @@ Jalankan `siamang --help` untuk semuanya, atau `siamang PERINTAH --help` untuk s
 > Antarmuka web memakai database sendiri, terpisah dari yang ada di `siamang.toml`. Untuk membaca proyek dan task-nya dari CLI, arahkan CLI ke sana. Ini tetap bisa saat antarmuka sedang berjalan:
 >
 > ```bash
-> SIAMANG_STORAGE_PATH="$HOME/.siamang/web/office.db" siamang projects
+> SIAMANG_STORAGE_PATH="data/web/office.db" siamang projects
 > ```
 
 ## HTTP API

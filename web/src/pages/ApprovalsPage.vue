@@ -1,4 +1,5 @@
 <script setup>
+import WorkspaceFolder from '@/components/WorkspaceFolder.vue'
 import AppAlert from '@/components/ui/AppAlert.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
@@ -36,6 +37,12 @@ const approveAction = a =>
             {{ chip.text }}
           </AppTag>
         </div>
+        <WorkspaceFolder
+          class="mb"
+          :workspace="a.workspace"
+          :project-id="office.projectId"
+          :task-id="a.task_id"
+        />
         <div class="row">
           <AppButton variant="secondary" @click="office.readEvidence(a)">Baca bukti</AppButton>
           <AppButton

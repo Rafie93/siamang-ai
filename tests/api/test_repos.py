@@ -934,6 +934,32 @@ def test_a_proposal_that_did_not_pass_can_be_taken_as_a_recorded_risk(world):
         assert 'Diterima dengan risiko' in git('log', '-1', '--format=%B', branch['branch'], cwd=world.bare)
 
 
+def test_a_local_proposal_taken_as_a_risk_writes_the_programmers_files_into_the_workspace(world):
+    local_world(world)
+    # A new local project holds only README.md: code without its tests is what holds it at the quality gate.
+    world.programmer = make_model(reply([change(VALIDATION, 'create', 'def valid(user):\n    return bool(user)\n')]))
+    with TestClient(world.app()) as client:
+        project_id, _ = new_local_project(client, world)
+        root = workspace(world, project_id)
+        before = git('rev-parse', 'main', cwd=root)
+        task_id = task(client, project_id)
+        run_id = _held_by_quality_gate(client, world, task_id)
+        decided = client.post('/v0/approvals/' + run_id, headers=headers('approver'),
+                              json={'decision': 'accept_risk', 'reason': 'Saya cek sendiri, lanjutkan.'})
+        assert decided.status_code == 200 and decided.json()['status'] == 'approved_with_risk', decided.text
+        branch = until(lambda: snapshot(client, task_id)['branch']['publication'] in ('published', 'failed')
+                       and snapshot(client, task_id)['branch'], 'publication')
+
+        assert branch['publication'] == 'published', branch
+        assert branch['pr_number'] is None and git('remote', cwd=root) == ''
+        assert git('rev-parse', '--abbrev-ref', 'HEAD', cwd=root) == 'main' and git('rev-parse', 'main^1', cwd=root) == before
+        written = git('diff', '--name-only', before, 'main', cwd=root).split()
+        assert written and all((root / path).is_file() for path in written)
+        assert git('status', '--porcelain', cwd=root) == ''
+        assert 'Diterima dengan risiko oleh approver' in git('log', '-1', '--format=%B', 'main', cwd=root)
+        assert snapshot(client, task_id)['workspace']['task_folder'] is None  # the work now lives in the project folder
+
+
 def test_a_rejected_proposal_can_be_reopened_and_approved(world):
     local_world(world)
     with TestClient(world.app()) as client:
@@ -1038,3 +1064,76 @@ def test_an_unreadable_proposal_never_hides_the_others(world):
         assert listed.status_code == 200, listed.text
         item = listed.json()['items'][0]
         assert item['run_id'] == broken_run and item['error'] == 'evidence_invalid' and item['decisions'] == []
+
+
+def test_the_owner_is_told_where_the_work_lands(world):
+    local_world(world)
+    with TestClient(world.app()) as client:
+        project_id, _ = new_local_project(client, world)
+        root = workspace(world, project_id)
+        task_id = task(client, project_id)
+        run_id = _until_code_awaits_approval(client, world, task_id)
+        item = client.get(f'/v0/approvals?project_id={project_id}', headers=headers()).json()['items'][0]
+        place = item['workspace']
+        assert place['kind'] == 'local' and place['default_branch'] == 'main' and place['folder'] == str(root)
+        assert place['branch'].startswith('siamang/') and place['task_folder'] == str(task_folder(world, project_id, task_id))
+        client.post('/v0/approvals/' + run_id, headers=headers('approver'), json={'decision': 'approve'})
+        until(lambda: snapshot(client, task_id)['branch']['publication'] == 'published', 'published')
+        until(lambda: snapshot(client, task_id)['workspace']['task_folder'] is None, 'task folder gone')
+        assert snapshot(client, task_id)['workspace']['folder'] == str(root)
+
+
+def test_a_folder_under_home_is_shown_from_home():
+    from pathlib import Path
+    from siamang.api.runtime import _display_path
+    assert _display_path(Path.home() / '.siamang' / 'web' / 'workspaces' / 'prj_1') == '~/.siamang/web/workspaces/prj_1'
+    assert _display_path('/srv/siamang/workspaces/prj_1') == '/srv/siamang/workspaces/prj_1'
+
+
+def test_git_never_climbs_out_of_a_workspace_that_lost_its_repository(world, tmp_path):
+    outer = tmp_path / 'siamang'
+    outer.mkdir()
+    git('init', '-q', '-b', 'main', cwd=outer)
+    (outer / 'keep.txt').write_text('milik Siamang\n')
+    broken = outer / 'data' / 'web' / 'workspaces' / 'prj_1'
+    broken.mkdir(parents=True)  # a workspace whose .git is gone
+    (broken / 'x.txt').write_text('x\n')
+    with pytest.raises(RepoError):
+        world.github.prepare_local(broken, 'siamang/x', 'main')
+    with pytest.raises(RepoError):
+        world.github.files(broken)
+    assert (outer / 'keep.txt').read_text() == 'milik Siamang\n' and git('stash', 'list', cwd=outer) == ''
+
+
+def test_the_owner_can_open_the_project_and_task_folders(world):
+    local_world(world)
+    app = world.app()
+    opened = []
+    app.state.runtime._open_folder = opened.append
+    with TestClient(app) as client:
+        project_id, _ = new_local_project(client, world)
+        intake_state = client.get(f'/v0/projects/{project_id}/intake', headers=headers()).json()
+        assert intake_state['workspace']['folder'] == str(workspace(world, project_id))
+        url = f'/v0/projects/{project_id}/folder/open'
+        assert client.post(url, headers=headers(), json={}).json()['opened'] is True
+        assert opened == [workspace(world, project_id)]
+        task_id = task(client, project_id)
+        _until_code_awaits_approval(client, world, task_id)
+        assert client.post(url, headers=headers(), json={'which': 'task', 'task_id': task_id}).status_code == 200
+        assert opened[-1] == task_folder(world, project_id, task_id)
+        # only Siamang's own folders: no path can be sent, and another project's task is refused
+        assert client.post(url, headers=headers(), json={'path': '/etc'}).status_code == 422
+        other, _ = new_local_project(client, world, name='Lain')
+        refused = client.post(f'/v0/projects/{other}/folder/open', headers=headers(), json={'which': 'task', 'task_id': task_id})
+        assert refused.status_code == 404 and len(opened) == 2
+        assert client.post(url, headers=headers('outsider'), json={}).status_code == 404
+
+
+def test_a_folder_that_is_gone_or_unopenable_is_said_plainly(tmp_path):
+    from siamang.desktop import FolderError, open_folder
+    with pytest.raises(FolderError) as gone:
+        open_folder(tmp_path / 'missing')
+    assert gone.value.code == 'folder_missing'
+    with pytest.raises(FolderError) as unknown:
+        open_folder(tmp_path, platform='plan9')
+    assert unknown.value.code == 'open_not_supported'

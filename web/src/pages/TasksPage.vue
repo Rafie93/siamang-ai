@@ -1,4 +1,5 @@
 <script setup>
+import WorkspaceFolder from '@/components/WorkspaceFolder.vue'
 import DesignEditsNotice from '@/components/DesignEditsNotice.vue'
 import { ArrowUpRight } from '@lucide/vue'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -174,6 +175,13 @@ watch(
             </dd>
           </div>
         </dl>
+
+        <WorkspaceFolder
+          class="mb"
+          :workspace="office.selected.workspace"
+          :project-id="office.selected.project_id"
+          :task-id="office.selected.task_id"
+        />
 
         <section v-if="office.selected.packages?.length" class="mt mb" aria-label="Paket kerja">
           <h3 class="section-title">Paket kerja</h3>

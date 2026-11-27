@@ -1,4 +1,5 @@
 <script setup>
+import WorkspaceFolder from '@/components/WorkspaceFolder.vue'
 import { ArrowLeft, ArrowUpRight, Check, Folder, FolderGit2, Plus } from '@lucide/vue'
 import { computed, ref, watch, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
@@ -130,6 +131,12 @@ const send = async text => {
           {{ name }}
         </li>
       </ol>
+      <WorkspaceFolder
+        class="mt"
+        :workspace="intake?.workspace"
+        :project-id="project.project_id"
+        :show-task="false"
+      />
     </AppCard>
 
     <AppAlert v-if="failure" tone="error" class="mb" title="Penyiapan terhenti">

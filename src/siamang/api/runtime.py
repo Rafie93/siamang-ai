@@ -11,6 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
+from pathlib import Path
 
 from siamang.models.request import MODEL_TIMEOUT_SECS
 from siamang.analyst import AnalysisRequest, SystemAnalyst
@@ -28,6 +29,7 @@ from siamang.autonomy import (
     next_step,
     settle,
 )
+from siamang.desktop import FolderError, open_folder
 from siamang.ids import new_id
 from siamang.documents.author import (
     Document,
@@ -169,6 +171,14 @@ def _blockers(loop):
     return [f"{f.path or 'umum'}: {f.message} ({f.code})" for f in findings[:MAX_BLOCKERS]]
 
 
+def _display_path(path):
+    path, home = Path(path), Path.home()
+    try:
+        return '~/' + str(path.relative_to(home))
+    except ValueError:
+        return str(path)
+
+
 # A proposal the owner took although its checks did not pass is published too, and says so wherever it lands.
 APPROVED_STATUSES = ('approved', 'approved_with_risk')
 
@@ -231,6 +241,7 @@ class Runtime:
         self._repos = repos or RepoClient()
         self._background = None
         self._chat_pool = None  # the owner's chats with agents: never behind the Lead's intake, never on the run's worker
+        self._open_folder = open_folder  # tests replace it: nothing opens on the test machine
         self._mirror_lock = threading.Lock()  # a project's worktree list is shared by its tasks' folders
         self._chatting = set()  # threads waiting for an agent's answer, as (project_id, task_id, agent)
         self._chat_lock = threading.Lock()
@@ -1494,6 +1505,44 @@ class Runtime:
 
     def _workspace(self, project_id):
         return self.settings.database.parent / 'workspaces' / project_id
+
+    def workspace_info(self, store, project_id, task_id=None):
+        """Where the owner finds the work on this computer. Only Siamang's own folders, shown under ``~`` when they can be.
+
+        The API withholds machine paths everywhere else; these two are the project's own workspace and its task folder,
+        which the owner needs to open. ``None`` for a project without a Siamang workspace.
+        """
+        repo = store.repo(project_id)
+        if not repo:
+            return None
+        info = dict(kind=repo.get('kind') or 'github', default_branch=repo.get('default_branch'),
+                    folder=_display_path(ProjectRegistry(store.db).get(project_id).root_path))
+        if task_id:
+            branch, folder = store.branch(task_id), self.task_folder(project_id, task_id)
+            info |= dict(branch=branch['branch'] if branch else None,
+                         task_folder=_display_path(folder) if folder.is_dir() else None)
+        return info
+
+    def open_folder(self, project_id, task_id=None, which='project'):
+        """Show a project's workspace, or a task's folder, in the owner's file manager. Only Siamang's own folders."""
+        with Database(self.settings.database) as db:
+            store = RunStore(db)
+            if not store.repo(project_id):
+                raise RuntimeRefusal('no_workspace', 404)
+            if which == 'task':
+                if not task_id:
+                    raise RuntimeRefusal('folder_missing', 404)
+                task = TaskEngine(db, ProjectRegistry(db)).get(task_id)
+                if task.project_id != project_id:
+                    raise RuntimeRefusal('not_found', 404)
+                folder = self.task_folder(project_id, task_id)
+            else:
+                folder = Path(ProjectRegistry(db).get(project_id).root_path)
+        try:
+            self._open_folder(folder)
+        except FolderError as exc:
+            raise RuntimeRefusal(exc.code, {'folder_missing': 404, 'open_not_supported': 501}.get(exc.code, 502)) from None
+        return dict(project_id=project_id, which=which, opened=True)
 
     def task_folder(self, project_id, task_id):
         """Where a task's files are while it is worked on. Outside the project folder: its checkout never sweeps it."""

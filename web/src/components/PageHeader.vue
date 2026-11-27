@@ -89,6 +89,15 @@ const projectItems = computed(() =>
     @close="office.notice = ''"
   >
     {{ office.notice }}
+    <AppButton
+      v-if="office.noticeTask && office.noticeTask.text === office.notice"
+      variant="secondary"
+      size="sm"
+      class="notice-action"
+      @click="office.openTask(office.noticeTask.projectId, office.noticeTask.taskId)"
+    >
+      Lihat task
+    </AppButton>
   </AppAlert>
 
   <NewProjectDialog />

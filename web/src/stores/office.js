@@ -61,6 +61,7 @@ export const useOfficeStore = defineStore('office', () => {
     busy = ref(false),
     error = ref(''),
     notice = ref(''),
+    noticeTask = ref(null), // the task a notice is about: its "Lihat task" opens it
     updated = ref(null),
     description = ref(''),
     priority = ref('normal'),
@@ -297,6 +298,22 @@ export const useOfficeStore = defineStore('office', () => {
       error.value = e.code || 'redivide_failed'
     } finally {
       busy.value = false
+    }
+  }
+  /** Opens a project's workspace (or a task's folder) in this computer's file manager. */
+  async function openFolder(project, which = 'project', taskId = '') {
+    error.value = ''
+    try {
+      await post(
+        `/projects/${project}/folder/open`,
+        which === 'task' ? { which, task_id: taskId } : { which },
+      )
+      notice.value =
+        which === 'task'
+          ? 'Folder kerja task dibuka di file manager.'
+          : 'Folder proyek dibuka di file manager.'
+    } catch (e) {
+      error.value = e.code || 'folder_open_failed'
     }
   }
   async function retryPublish() {
@@ -818,10 +835,23 @@ export const useOfficeStore = defineStore('office', () => {
     }
     await refresh()
   }
+  // Where an approved proposal goes, said before it gets there: the Git row on the task page shows when it did.
+  function landing(item) {
+    const place = item?.workspace
+    if (!place) return 'Patch tidak diterapkan: proyek ini tidak punya workspace Siamang.'
+    return place.kind === 'local'
+      ? `Kodenya di-merge ke branch ${place.default_branch || 'main'} di folder proyek ${place.folder}. ` +
+          'Commit-nya tampil di baris Git halaman Task.'
+      : `Kodenya di-commit ke branch ${place.branch || 'task'}, di-push ke GitHub, lalu PR dibuka ke ` +
+          `${place.default_branch || 'branch utama'}. Salinan proyek ada di folder ${place.folder}.`
+  }
   async function act() {
     const { action, id } = confirm.value
+    const approving = ['approve', 'accept_risk'].includes(action)
+    const item = approving ? approvals.value.find(a => a.run_id === id) : null
     busy.value = true
     error.value = ''
+    noticeTask.value = null
     try {
       if (['approve', 'accept_risk', 'reject'].includes(action))
         await post('/approvals/' + id, { decision: action, reason: reason.value || undefined })
@@ -851,13 +881,11 @@ export const useOfficeStore = defineStore('office', () => {
       } else await post('/tasks/' + id + '/' + action)
       notice.value =
         action === 'accept_risk'
-          ? 'Proposal diterima dengan risiko dan tercatat begitu. Siamang memasukkannya ke Git.'
+          ? 'Proposal diterima dengan risiko dan tercatat begitu. ' + landing(item)
           : action === 'reopen'
             ? 'Proposal dipulihkan dan kembali menunggu keputusan Anda.'
             : action === 'approve'
-              ? selected.value?.branch
-                ? 'Proposal disetujui. Siamang membuat commit dan membuka PR.'
-                : 'Proposal disetujui. Patch tidak diterapkan.'
+              ? 'Proposal disetujui. ' + landing(item)
               : action === 'design-approve'
                 ? designEdits.value?.items?.length
                   ? 'Desain dan diagram yang Anda ubah dikirim. Programmer mulai bekerja.'
@@ -865,6 +893,8 @@ export const useOfficeStore = defineStore('office', () => {
                 : action === 'design-reject'
                   ? 'Desain ditolak. Task dibatalkan.'
                   : 'Backend mengonfirmasi aksi ' + action
+      if (approving && item)
+        noticeTask.value = { projectId: projectId.value, taskId: item.task_id, text: notice.value }
       confirm.value = null
       await refresh()
     } catch (e) {
@@ -995,6 +1025,7 @@ export const useOfficeStore = defineStore('office', () => {
     busy,
     error,
     notice,
+    noticeTask,
     updated,
     description,
     priority,
@@ -1048,6 +1079,7 @@ export const useOfficeStore = defineStore('office', () => {
     retryClone,
     sendTaskMessage,
     retryPublish,
+    openFolder,
     showDocuments,
     createFeature,
     linkRepository,

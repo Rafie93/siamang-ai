@@ -1,4 +1,5 @@
 <script setup>
+import WorkspaceFolder from '@/components/WorkspaceFolder.vue'
 import { ArrowLeft, ChevronRight, Search } from '@lucide/vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import DesignEditsNotice from '@/components/DesignEditsNotice.vue'
@@ -136,6 +137,14 @@ const openEditor = (d, { index, source, lang }) => {
   <p v-if="!office.selectedId" class="muted">Pilih task di atas untuk melihat hasil kerja tim.</p>
   <template v-else>
     <DesignEditsNotice class="mb" />
+    <details v-if="office.selected?.workspace" class="card mb workspace-card">
+      <summary><strong>Source code di komputer ini</strong></summary>
+      <WorkspaceFolder
+        :workspace="office.selected.workspace"
+        :project-id="office.selected.project_id"
+        :task-id="office.selected.task_id"
+      />
+    </details>
     <div class="doc-browser" :class="{ reading }">
       <aside class="doc-nav" aria-label="Daftar dokumen">
         <div class="doc-nav-tools">

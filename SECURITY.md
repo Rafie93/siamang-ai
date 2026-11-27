@@ -28,7 +28,7 @@ The interface in `web/` binds to `127.0.0.1` and has no login system either. **D
 - A strict Content Security Policy blocks inline and third-party scripts.
 - Model output is rendered as text. Mermaid diagrams written by a model are drawn in strict mode, which sanitizes the SVG and drops click handlers.
 - Approval, evidence and permissions are enforced by the backend. A disabled button is a convenience, not access control.
-- Local data, including the database and the evidence seal key, lives in `~/.siamang/web`, outside the repository. Keep it private.
+- Local data, including the database and the evidence seal key, lives in `data/web` in the Siamang folder (ignored by Git; `WEB_DATA` moves it). Keep it private, and never commit or share it.
 
 ## Supported versions
 

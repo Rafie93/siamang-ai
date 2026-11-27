@@ -326,7 +326,7 @@ The **Settings** page has four sections.
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `5180` | Port of the interface |
-| `WEB_DATA` | `~/.siamang/web` | Its database, seal key and project clones. Keep it outside this repository. |
+| `WEB_DATA` | `data/web` in the Siamang folder | Its database, seal key and project workspaces (`data/web/workspaces/<project_id>`). `data/` is ignored by Git. Data from earlier versions in `~/.siamang/web` is moved here on `npm run dev`. |
 | `SIAMANG_ROOT` | the parent folder | Where the backend is |
 | `WEB_SANDBOX` | off | `1` adds a sample project, which the end-to-end tests need |
 
@@ -361,7 +361,7 @@ Run `siamang --help` for everything, or `siamang COMMAND --help` for one command
 > The web interface keeps its own database, separate from the one in `siamang.toml`. To read its projects and tasks from the CLI, point the CLI at it. This works while the interface is running:
 >
 > ```bash
-> SIAMANG_STORAGE_PATH="$HOME/.siamang/web/office.db" siamang projects
+> SIAMANG_STORAGE_PATH="data/web/office.db" siamang projects
 > ```
 
 ## HTTP API

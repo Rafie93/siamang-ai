@@ -8,13 +8,31 @@ import { fileURLToPath } from 'node:url'
 import { proxy, trusted, equal, sessionCookie, SESSION_COOKIE } from './gateway.mjs'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 process.chdir(root)
-// Projects must never live inside Siamang's own repository, so the data folder stays outside it (see WEB_DATA).
 const backendRoot = path.resolve(process.env.SIAMANG_ROOT || path.join(root, '..'))
 if (!existsSync(path.join(backendRoot, 'pyproject.toml'))) {
   console.error(`Backend not found at ${backendRoot}. Set SIAMANG_ROOT.`)
   process.exit(1)
 }
-const data = path.resolve(process.env.WEB_DATA || path.join(homedir(), '.siamang', 'web'))
+const python = path.join(backendRoot, '.venv/bin/python')
+if (!existsSync(python)) {
+  console.error(
+    `Python environment not found: ${python}\nCreate it first; see the Quick Start in the README.`,
+  )
+  process.exit(1)
+}
+// The data (database, seal key, and every project's workspace) lives in the Siamang folder, under data/web: Git
+// ignores data/, and Git in a workspace never climbs into Siamang's own repository. WEB_DATA puts it elsewhere.
+const data = path.resolve(process.env.WEB_DATA || path.join(backendRoot, 'data', 'web'))
+if (!process.env.WEB_DATA) {
+  // Earlier versions kept it in ~/.siamang/web: moved here once, with every project, before the backend starts.
+  execFileSync(
+    python,
+    [path.join(root, 'scripts/move_data.py'), path.join(homedir(), '.siamang', 'web'), data],
+    {
+      stdio: 'inherit',
+    },
+  )
+}
 mkdirSync(data, { recursive: true, mode: 0o700 })
 chmodSync(data, 0o700)
 const keyFile = path.join(data, 'seal-key')
@@ -39,13 +57,6 @@ const env = {
     },
   }),
   SIAMANG_API_ORIGINS: '[]',
-}
-const python = path.join(backendRoot, '.venv/bin/python')
-if (!existsSync(python)) {
-  console.error(
-    `Python environment not found: ${python}\nCreate it first; see the Quick Start in the README.`,
-  )
-  process.exit(1)
 }
 execFileSync(python, [path.join(root, 'scripts/setup.py')], { env, cwd: backendRoot, stdio: 'inherit' })
 // Refuse an occupied backend port rather than connecting to an unrelated service.

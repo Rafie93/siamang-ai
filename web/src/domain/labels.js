@@ -46,6 +46,15 @@ export const ERROR_TEXT = {
   approval_not_eligible:
     'Proposal ini belum lolos QA/Review. Pakai Approve untuk menerimanya dengan risiko, atau muat ulang halaman.',
   approval_not_pending: 'Proposal ini sudah tidak menunggu keputusan.',
+  folder_missing:
+    'Folder itu belum ada atau sudah dihapus (folder kerja task dihapus setelah kodenya masuk ke Git).',
+  open_not_supported: 'Komputer ini tidak bisa membuka folder dari web. Salin path-nya, lalu buka sendiri.',
+  no_workspace: 'Proyek ini tidak punya workspace Siamang.',
+  route_not_allowed:
+    'Server web belum mengenal aksi ini: halaman sudah versi baru, servernya belum. Di terminal tempat server berjalan, tekan Ctrl+C lalu jalankan npm run dev lagi.',
+  malformed_response:
+    'Jawaban server tidak bisa dibaca. Biasanya server web belum di-restart setelah update: tekan Ctrl+C di terminalnya, lalu jalankan npm run dev lagi.',
+  open_failed: 'File manager tidak bisa membuka folder itu. Salin path-nya, lalu buka sendiri.',
   evidence_invalid:
     'Bukti proposal ini tidak bisa dibaca atau segelnya tidak cocok, jadi tidak bisa diputuskan dari sini.',
   approval_provenance_invalid:

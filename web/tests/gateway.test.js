@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { permitted, trusted, equal, sessionCookie, SESSION_COOKIE } from '../scripts/gateway.mjs'
+import { permitted, proxy, trusted, equal, sessionCookie, SESSION_COOKIE } from '../scripts/gateway.mjs'
 it('restricts authority and transport', () => {
   expect(permitted('POST', '/v0/tasks')).toBe(true)
   expect(permitted('POST', '/v0/projects')).toBe(true)
@@ -89,4 +89,23 @@ it('lets a rejected proposal be reopened, and nothing else under it', () => {
   expect(permitted('POST', '/v0/approvals/req_abc123/reopen')).toBe(true)
   expect(permitted('GET', '/v0/approvals/req_abc123/reopen')).toBe(false)
   expect(permitted('POST', '/v0/approvals/req_abc123/delete')).toBe(false)
+})
+
+it('lets the owner open a project folder, through one fixed route', () => {
+  expect(permitted('POST', '/v0/projects/prj_abc/folder/open')).toBe(true)
+  expect(permitted('GET', '/v0/projects/prj_abc/folder/open')).toBe(false)
+  expect(permitted('POST', '/v0/projects/prj_abc/folder/delete')).toBe(false)
+})
+
+it('refuses an unknown route with a code the page can explain', async () => {
+  const res = { status: 0, headers: {}, body: '' }
+  res.writeHead = (status, headers = {}) => Object.assign(res, { status, headers }) && res
+  res.end = body => Object.assign(res, { body })
+  await proxy({ method: 'POST', url: '/api/v0/projects/prj_a/folder/remove' }, res, {
+    backend: 'http://x',
+    token: 't',
+  })
+  expect(res.status).toBe(404)
+  expect(res.headers['content-type']).toBe('application/json')
+  expect(JSON.parse(res.body)).toEqual({ error: { code: 'route_not_allowed' } })
 })

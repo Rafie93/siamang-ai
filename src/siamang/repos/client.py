@@ -106,6 +106,10 @@ class RepoClient:
 
     def _run(self, argv, *, cwd=None, timeout=TIMEOUT, code='git_failed'):
         env = self._env()
+        if cwd is not None:
+            # Git works on ``cwd`` itself or nowhere: a workspace that lost its .git never reaches a repository above
+            # it, such as Siamang's own when the data folder sits inside it (a `clean -fdx` there would be a disaster).
+            env['GIT_CEILING_DIRECTORIES'] = str(Path(cwd).resolve().parent)
         program = shutil.which(argv[0], path=env.get('PATH'))
         if program is None:
             raise RepoError(f'{argv[0]}_not_installed')

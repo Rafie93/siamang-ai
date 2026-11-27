@@ -102,6 +102,12 @@ class DesignDecisionBody(BaseModel):
     reason: str | None = Field(default=None, max_length=300)
 
 
+class OpenFolderBody(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    which: Literal['project', 'task'] = 'project'
+    task_id: str | None = Field(default=None, max_length=64)
+
+
 class ReopenBody(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     reason: str | None = Field(default=None, max_length=300)
@@ -398,7 +404,14 @@ def create_app(settings: APISettings | None = None, *, models=None, authors=None
         ProjectRegistry(db).get(project_id)
         store = RunStore(db)
         return public({'repository': store.repo(project_id), 'spec': store.spec(project_id),
-                       'messages': store.messages(project_id)})
+                       'messages': store.messages(project_id)}) | {'workspace': runtime.workspace_info(store, project_id)}
+
+    @app.post('/v0/projects/{project_id}/folder/open')
+    async def open_project_folder(project_id: str, body: OpenFolderBody, principal=Depends(permission('read'))):
+        """Opens the project's workspace (or a task's folder) in this computer's file manager."""
+        if not principal.allows_project(project_id):
+            raise RuntimeRefusal('not_found', 404)
+        return runtime.open_folder(project_id, body.task_id, body.which)
 
     @app.post('/v0/projects/{project_id}/intake/messages', status_code=202)
     async def intake_message(project_id: str, body: MessageBody, principal=Depends(permission('submit'))):
@@ -606,7 +619,9 @@ def create_app(settings: APISettings | None = None, *, models=None, authors=None
             return public(t.to_dict()) | {'execution': execution_snapshot(t, store), 'feature_id': store.feature_of(task_id),
                                           'branch': public(store.branch(task_id)), 'packages': public(store.public_packages(task_id)),
                                           'design_parts': public(store.design_parts(task_id)),
-                                          'ci': public(store.ci(task_id)), 'observed_at': now()}
+                                          'ci': public(store.ci(task_id)),
+                                          'workspace': runtime.workspace_info(store, t.project_id, task_id),
+                                          'observed_at': now()}
 
     @app.get('/v0/tasks/{task_id}/usage')
     async def task_usage(task_id: str, principal=Depends(permission('read')), db=Depends(database)):
@@ -789,7 +804,7 @@ def create_app(settings: APISettings | None = None, *, models=None, authors=None
         rows = db.conn.execute("SELECT r.* FROM api_runs r JOIN tasks t ON t.task_id=r.task_id "
                                "WHERE t.project_id=? AND r.state='waiting' AND r.bundle IS NOT NULL "
                                "ORDER BY r.rowid LIMIT 100", (project_id,)).fetchall()
-        items = []
+        items, store = [], RunStore(db)
         for row in rows:
             try:
                 _, _, loop = runtime.load_bundle(dict(row))
@@ -809,6 +824,7 @@ def create_app(settings: APISettings | None = None, *, models=None, authors=None
                           'decisions': ['approve', 'reject'] if eligible else ['accept_risk', 'reject'],
                           'verification': (stored.get('verification') or {}).get('status'),
                           'recovery': (stored.get('recovery') or {}).get('status'),
+                          'workspace': runtime.workspace_info(store, project_id, row['task_id']),
                           'provenance': request.provenance.to_dict()})
         # Rejected proposals of the task's latest run can be reopened and decided again.
         rejected = []

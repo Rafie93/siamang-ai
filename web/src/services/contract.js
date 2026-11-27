@@ -40,6 +40,7 @@ export function validResponse(path, method, data) {
     if (route.endsWith('/features'))
       return typeof data.feature_id === 'string' && typeof data.title === 'string'
     if (route === '/projects') return typeof data.project_id === 'string' && typeof data.name === 'string'
+    if (route.endsWith('/folder/open')) return data.opened === true
     if (route.endsWith('/clone')) return data.state === 'cloning'
     if (route.endsWith('/intake/messages')) return data.state === 'thinking'
     if (route.endsWith('/intake/approve')) return data.state === 'approved'

@@ -58,7 +58,7 @@ Geometri unit bersama (box/sphere/cylinder) diskalakan per mesh, material di-cac
 
 ## Data lokal
 
-Database, kunci segel, dan clone proyek ada di `~/.siamang/web`, atau di folder yang ditunjuk `WEB_DATA`. Folder ini sengaja di luar repo: proyek tidak boleh berada di dalam repo Siamang sendiri (lihat [GIT_WORKSPACE.md](GIT_WORKSPACE.md#8-protected-repositories-architecture-6)).
+Database, kunci segel, dan workspace proyek ada di `data/web` di folder Siamang (workspace: `data/web/workspaces/<project_id>`), atau di folder yang ditunjuk `WEB_DATA`. `data/` tidak ikut Git. Tiap workspace adalah repo Git sendiri, dan Git di dalamnya tidak pernah naik ke repo Siamang (`GIT_CEILING_DIRECTORIES`), jadi workspace yang kehilangan `.git` gagal dengan aman alih-alih menyentuh repo Siamang (lihat [GIT_WORKSPACE.md](GIT_WORKSPACE.md#8-protected-repositories-architecture-6)). Data versi lama di `~/.siamang/web` dipindah sekali secara otomatis saat `npm run dev` (`web/scripts/move_data.py`): lokasi proyek di database ditulis ulang, folder kerja task diperbaiki, dan path lama menjadi link ke lokasi baru.
 
 ## Akun (Settings → Akun)
 
