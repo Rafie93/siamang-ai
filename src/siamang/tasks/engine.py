@@ -265,6 +265,12 @@ class TaskEngine:
                                 lambda row, ts: ({"cancelled_at": ts},
                                                  {"summary": _summary(reason or f"Cancelled: {row.title}")}))
 
+    def reopen(self, task_id: str, *, reason: str) -> Task:
+        """Explicit ``cancelled → waiting``: a rejected proposal goes back to its approver. Nothing is executed."""
+        return self._transition(task_id, TaskAction.REOPEN,
+                                lambda row, ts: ({"cancelled_at": None},
+                                                 {"summary": _summary(f"Reopened: {row.title}"), "reason": _summary(reason)}))
+
     def retry(self, task_id: str) -> Task:
         """Explicit, counted ``failed → queued``. Re-queues only; nothing is executed."""
 

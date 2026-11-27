@@ -17,7 +17,7 @@ def run(capsys, *argv):
 def test_text(capsys):
     code, out, _ = run(capsys, "approval")
     lines = {line[:30].strip(): line[30:].strip() for line in out.splitlines()}
-    assert code == 0 and lines["decisions"] == "approve, reject (explicit only)"
+    assert code == 0 and lines["decisions"] == "approve, accept_risk, reject (explicit only)"
     assert lines["default approvers"].startswith("none") and lines["overrides"] == "none"
     assert lines["applies / executes / commits"] == "no / no / no"
     assert lines["authenticates approvers"].startswith("no")
@@ -26,7 +26,8 @@ def test_text(capsys):
 def test_json(capsys):
     code, out, _ = run(capsys, "approval", "--json")
     d = json.loads(out)
-    assert code == 0 and d["decisions"] == ["approve", "reject"] and d["statuses"] == ["approved", "rejected"]
+    assert code == 0 and d["decisions"] == ["approve", "accept_risk", "reject"]
+    assert d["statuses"] == ["approved", "approved_with_risk", "rejected"]
     assert d["policy"]["authorized_approvers"] == [] and d["policy"]["overrides"] is False
     assert d["authentication"] is False and d["persistence"] is False and d["events"] is False
     assert "patch_application" in d["not_done"]

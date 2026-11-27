@@ -10,9 +10,11 @@ import { useOfficeStore } from '@/stores/office'
 const office = useOfficeStore()
 const action = computed(() => office.confirm?.action)
 const needsReason = computed(() =>
-  ['approve', 'reject', 'design-approve', 'design-reject', 'design-send'].includes(action.value),
+  ['approve', 'accept_risk', 'reject', 'reopen', 'design-approve', 'design-reject', 'design-send'].includes(
+    action.value,
+  ),
 )
-const reasonRequired = computed(() => ['reject', 'design-reject'].includes(action.value))
+const reasonRequired = computed(() => ['reject', 'accept_risk', 'design-reject'].includes(action.value))
 
 const asksAboutEdits = computed(() => ['design-approve', 'design-send'].includes(action.value))
 const edits = computed(() => (asksAboutEdits.value ? office.designEdits?.items || [] : []))
@@ -20,7 +22,11 @@ const revision = computed(() => action.value === 'design-send' && office.editMod
 const heading = computed(() =>
   edits.value.length
     ? `Ada ${edits.value.length} bagian desain berubah. ${revision.value ? 'Buat task revisi?' : 'Kirim ke Programmer?'}`
-    : `Konfirmasi ${action.value}`,
+    : action.value === 'accept_risk'
+      ? 'Terima proposal yang belum lolos?'
+      : action.value === 'reopen'
+        ? 'Pulihkan proposal yang ditolak?'
+        : `Konfirmasi ${action.value}`,
 )
 const loadingEdits = computed(() => asksAboutEdits.value && office.designEditsLoading)
 const confirmLabel = computed(() =>
@@ -38,6 +44,10 @@ const message = computed(() => {
       return office.selected?.branch
         ? `Perubahan akan di-commit ke branch ${office.selected.branch.branch} dan PR dibuka. Branch utama tidak disentuh, dan merge tetap Anda yang melakukan.`
         : 'Menyetujui proposal melalui Approval System. Patch tetap tidak diterapkan.'
+    case 'accept_risk':
+      return 'QA, Reviewer, atau sandbox belum meloloskan proposal ini. Jika diterima, kodenya tetap masuk ke Git (merge ke main untuk proyek lokal, PR untuk GitHub), dan commit serta PR mencatat bahwa ini diterima dengan risiko beserta alasan Anda.'
+    case 'reopen':
+      return 'Penolakan sebelumnya tetap tercatat di log keputusan. Proposal yang sama, dengan bukti yang sama, kembali menunggu keputusan Anda: Approve atau Reject lagi.'
     case 'run':
       return 'Model akan menyusun dokumen dan proposal, dan kuota langganan ikut terpakai. Tidak ada kode proyek dieksekusi.'
     case 'design-approve':

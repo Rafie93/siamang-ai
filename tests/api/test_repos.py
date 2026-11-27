@@ -836,3 +836,205 @@ def test_a_local_branch_with_no_commit_of_its_own_catches_up_with_main(world, tm
     own = git('rev-parse', 'HEAD', cwd=root)
     repos.prepare_local(root, 'siamang/lama', 'main')
     assert git('rev-parse', 'HEAD', cwd=root) == own
+
+
+def task_folder(world, project_id, task_id):
+    return world.settings.database.parent / 'worktrees' / project_id / task_id
+
+
+def _until_code_awaits_approval(client, world, task_id):
+    world.lead_replies.append(TASK_READY)
+    assert client.post(f'/v0/tasks/{task_id}/run', headers=headers()).status_code == 202
+    wait_execution(client, task_id, 'design_approval')
+    assert client.post(f'/v0/tasks/{task_id}/design-decision', headers=headers('approver'),
+                       json={'decision': 'approve'}).status_code == 200
+    return wait_execution(client, task_id, 'awaiting_approval')['execution']['run_id']
+
+
+def test_the_programmers_files_are_in_the_task_folder_before_approval(world):
+    local_world(world)
+    with TestClient(world.app()) as client:
+        project_id, _ = new_local_project(client, world)
+        root = workspace(world, project_id)
+        task_id = task(client, project_id)
+        run_id = _until_code_awaits_approval(client, world, task_id)
+
+        folder = task_folder(world, project_id, task_id)
+        assert (folder / VALIDATION).is_file() and (folder / 'README.md').is_file()
+        assert not (root / VALIDATION).exists()  # the project folder waits for the owner's approval
+        assert git('rev-parse', 'HEAD', cwd=folder) == git('rev-parse', 'main', cwd=root)
+        assert VALIDATION in git('status', '--porcelain', '--untracked-files=all', cwd=folder)  # on disk, never committed
+        assert git('rev-parse', '--abbrev-ref', 'HEAD', cwd=folder) == 'HEAD'  # detached: the branch stays free
+
+        decided = client.post('/v0/approvals/' + run_id, headers=headers('approver'), json={'decision': 'approve'})
+        assert decided.status_code == 200, decided.text
+        until(lambda: snapshot(client, task_id)['branch']['publication'] == 'published', 'published')
+        until(lambda: not folder.exists(), 'task folder removed')
+        assert (root / VALIDATION).is_file() and git('worktree', 'list', cwd=root).count('\n') == 0
+
+
+def test_a_rejected_task_keeps_its_folder_and_nothing_reaches_the_project(world):
+    with TestClient(world.app()) as client:
+        project_id = new_project(client, world)
+        task_id = task(client, project_id)
+        run_id = _until_code_awaits_approval(client, world, task_id)
+        folder = task_folder(world, project_id, task_id)
+        assert (folder / VALIDATION).is_file()
+        client.post('/v0/approvals/' + run_id, headers=headers('approver'), json={'decision': 'reject', 'reason': 'no'})
+        assert (folder / VALIDATION).is_file() and world.remote_branches() == ['main']
+        assert not (workspace(world, project_id) / VALIDATION).exists()
+
+
+def test_a_task_folder_is_reset_to_the_start_for_every_patch(world, tmp_path):
+    repos, root = world.github, tmp_path / 'proj'
+    repos.init_local(root, 'P', author_name='a', author_email='a@a')
+    folder = repos.task_folder(root, tmp_path / 'wt' / 'tsk_1')
+    (folder / 'old.txt').write_text('dari putaran lalu\n')
+    (folder / 'README.md').write_text('diubah\n')
+    again = repos.task_folder(root, folder)
+    assert not (again / 'old.txt').exists() and (again / 'README.md').read_text() == '# P\n'
+    repos.remove_task_folder(root, folder)
+    assert not folder.exists() and git('worktree', 'list', cwd=root).count('\n') == 0
+
+
+def _held_by_quality_gate(client, world, task_id):
+    world.lead_replies.append(TASK_READY)
+    assert client.post(f'/v0/tasks/{task_id}/run', headers=headers()).status_code == 202
+    wait_execution(client, task_id, 'design_approval')
+    assert client.post(f'/v0/tasks/{task_id}/design-decision', headers=headers('approver'),
+                       json={'decision': 'approve'}).status_code == 200
+    return until(lambda: snapshot(client, task_id)['execution']['wait_reason'] == 'quality_gate'
+                 and snapshot(client, task_id), 'quality gate')['execution']['run_id']
+
+
+def test_a_proposal_that_did_not_pass_can_be_taken_as_a_recorded_risk(world):
+    from tests.support.loop import CONCERN
+    world.programmer = make_model(CONCERN)
+    with TestClient(world.app()) as client:
+        project_id = new_project(client, world)
+        task_id = task(client, project_id)
+        run_id = _held_by_quality_gate(client, world, task_id)
+        listed = client.get(f'/v0/approvals?project_id={project_id}', headers=headers()).json()['items'][0]
+        assert listed['eligible'] is False and listed['decisions'] == ['accept_risk', 'reject']
+
+        plain = client.post('/v0/approvals/' + run_id, headers=headers('approver'), json={'decision': 'approve'})
+        assert plain.status_code == 409 and plain.json()['error']['code'] == 'approval_not_eligible'
+        unexplained = client.post('/v0/approvals/' + run_id, headers=headers('approver'), json={'decision': 'accept_risk'})
+        assert unexplained.status_code == 422
+        decided = client.post('/v0/approvals/' + run_id, headers=headers('approver'),
+                              json={'decision': 'accept_risk', 'reason': 'Saya cek sendiri, lanjutkan.'})
+        assert decided.status_code == 200, decided.text
+        assert decided.json()['status'] == 'approved_with_risk' and decided.json()['requirements'] == []
+        assert decided.json()['evidence']['review_status'] != 'pass'
+        branch = until(lambda: snapshot(client, task_id)['branch']['publication'] in ('published', 'failed')
+                       and snapshot(client, task_id)['branch'], 'publication')
+        assert branch['publication'] == 'published', branch
+        body = world.github.created[0]['body']
+        assert 'Diterima dengan risiko oleh approver' in body and 'Saya cek sendiri' in body
+        assert 'Diterima dengan risiko' in git('log', '-1', '--format=%B', branch['branch'], cwd=world.bare)
+
+
+def test_a_rejected_proposal_can_be_reopened_and_approved(world):
+    local_world(world)
+    with TestClient(world.app()) as client:
+        project_id, _ = new_local_project(client, world)
+        root = workspace(world, project_id)
+        task_id = task(client, project_id)
+        run_id = _until_code_awaits_approval(client, world, task_id)
+        assert client.post('/v0/approvals/' + run_id, headers=headers('approver'),
+                           json={'decision': 'reject', 'reason': 'salah klik'}).status_code == 200
+        assert snapshot(client, task_id)['status'] == 'cancelled'
+        listed = client.get(f'/v0/approvals?project_id={project_id}', headers=headers()).json()
+        assert listed['items'] == [] and listed['rejected'][0]['run_id'] == run_id
+        assert listed['rejected'][0]['reason'] == 'salah klik'
+
+        assert client.post(f'/v0/approvals/{run_id}/reopen', headers=headers(), json={}).status_code == 403
+        reopened = client.post(f'/v0/approvals/{run_id}/reopen', headers=headers('approver'), json={'reason': 'pulihkan'})
+        assert reopened.status_code == 200, reopened.text
+        assert reopened.json()['wait_reason'] == 'approval_required'
+        current = snapshot(client, task_id)
+        assert current['status'] == 'waiting' and current['execution']['phase'] == 'awaiting_approval'
+        again = client.get(f'/v0/approvals?project_id={project_id}', headers=headers()).json()
+        assert again['rejected'] == [] and again['items'][0]['run_id'] == run_id
+        assert client.post(f'/v0/approvals/{run_id}/reopen', headers=headers('approver'),
+                           json={}).json()['error']['code'] == 'reopen_not_available'
+
+        decided = client.post('/v0/approvals/' + run_id, headers=headers('approver'), json={'decision': 'approve'})
+        assert decided.status_code == 200, decided.text
+        until(lambda: snapshot(client, task_id)['branch']['publication'] == 'published', 'published')
+        assert (root / VALIDATION).is_file()
+        log = client.get(f'/v0/tasks/{task_id}/autonomy', headers=headers()).json()['items']
+        reopened_entry = [d for d in log if d['outcome'] == 'reopened']
+        assert reopened_entry and reopened_entry[0]['payload']['previous_reason'] == 'salah klik'
+        assert reopened_entry[0]['actor'] == 'approver' and reopened_entry[0]['seal_valid'] is True
+
+
+def test_only_a_rejected_final_proposal_can_be_reopened(world):
+    with TestClient(world.app()) as client:
+        project_id = new_project(client, world)
+        task_id = task(client, project_id)
+        world.lead_replies.append(TASK_READY)
+        client.post(f'/v0/tasks/{task_id}/run', headers=headers())
+        run_id = wait_execution(client, task_id, 'design_approval')['execution']['run_id']
+        client.post(f'/v0/tasks/{task_id}/design-decision', headers=headers('approver'),
+                    json={'decision': 'reject', 'reason': 'desain salah'})
+        refused = client.post(f'/v0/approvals/{run_id}/reopen', headers=headers('approver'), json={})
+        assert refused.status_code == 409 and refused.json()['error']['code'] == 'reopen_not_available'
+        risky_design = client.post(f'/v0/tasks/{task_id}/design-decision', headers=headers('approver'),
+                                   json={'decision': 'accept_risk', 'reason': 'x'})
+        assert risky_design.status_code == 422
+
+
+def test_a_rejected_quality_gate_proposal_returns_to_the_quality_gate(world):
+    from tests.support.loop import CONCERN
+    world.programmer = make_model(CONCERN)
+    with TestClient(world.app()) as client:
+        project_id = new_project(client, world)
+        task_id = task(client, project_id)
+        run_id = _held_by_quality_gate(client, world, task_id)
+        assert client.post('/v0/approvals/' + run_id, headers=headers('approver'),
+                           json={'decision': 'reject', 'reason': 'belum lolos'}).status_code == 200
+        reopened = client.post(f'/v0/approvals/{run_id}/reopen', headers=headers('approver'), json={})
+        assert reopened.status_code == 200 and reopened.json()['wait_reason'] == 'quality_gate'
+        assert snapshot(client, task_id)['execution']['phase'] == 'blocked'
+        decided = client.post('/v0/approvals/' + run_id, headers=headers('approver'),
+                              json={'decision': 'accept_risk', 'reason': 'tetap dipakai'})
+        assert decided.status_code == 200 and decided.json()['status'] == 'approved_with_risk'
+
+
+def test_a_proposal_made_under_earlier_rules_is_taken_as_a_risk(world, monkeypatch):
+    from siamang.approval.errors import ApprovalProvenanceError
+
+    def drifted(*_):  # today's rules no longer re-derive what an earlier version recorded
+        raise ApprovalProvenanceError('rules moved on', cause='findings_not_rederivable')
+
+    with TestClient(world.app()) as client:
+        project_id = new_project(client, world)
+        task_id = task(client, project_id)
+        run_id = _until_code_awaits_approval(client, world, task_id)
+        monkeypatch.setattr('siamang.approval.service.rederive', drifted)
+        monkeypatch.setattr('siamang.approval.provenance.rederive', drifted)
+        item = client.get(f'/v0/approvals?project_id={project_id}', headers=headers()).json()['items'][0]
+        assert item['eligible'] is False and item['decisions'] == ['accept_risk', 'reject']
+        plain = client.post('/v0/approvals/' + run_id, headers=headers('approver'), json={'decision': 'approve'})
+        assert plain.status_code == 422 and plain.json()['error']['code'] == 'approval_provenance_invalid'
+        decided = client.post('/v0/approvals/' + run_id, headers=headers('approver'),
+                              json={'decision': 'accept_risk', 'reason': 'proposal versi lama'})
+        assert decided.status_code == 200 and decided.json()['evidence']['rules'] == 'changed'
+        until(lambda: snapshot(client, task_id)['branch']['publication'] == 'published', 'published')
+        assert 'aturan QA/Reviewer sudah berubah' in world.github.created[0]['body']
+
+
+def test_an_unreadable_proposal_never_hides_the_others(world):
+    from siamang.storage import Database
+    local_world(world)
+    with TestClient(world.app()) as client:
+        project_id, _ = new_local_project(client, world)
+        first = task(client, project_id)
+        broken_run = _until_code_awaits_approval(client, world, first)
+        with Database(world.settings.database) as db, db.transaction():
+            db.conn.execute("UPDATE api_runs SET bundle=bundle||' ' WHERE run_id=?", (broken_run,))
+        listed = client.get(f'/v0/approvals?project_id={project_id}', headers=headers())
+        assert listed.status_code == 200, listed.text
+        item = listed.json()['items'][0]
+        assert item['run_id'] == broken_run and item['error'] == 'evidence_invalid' and item['decisions'] == []

@@ -53,6 +53,7 @@ export const useOfficeStore = defineStore('office', () => {
     selected = ref(null),
     reports = ref([]),
     approvals = ref([]),
+    rejectedApprovals = ref([]),
     events = ref([]),
     cap = ref(null)
   const connected = ref(false),
@@ -553,7 +554,10 @@ export const useOfficeStore = defineStore('office', () => {
           tasks.value = items(ts)
           if (!selectedId.value && tasks.value.length) selectedId.value = tasks.value[0].task_id
         }
-        if (aps) approvals.value = items(aps)
+        if (aps) {
+          approvals.value = items(aps)
+          rejectedApprovals.value = Array.isArray(aps.rejected) ? aps.rejected : []
+        }
         if (ds) draft.value = items(ds)[0] || null
         remember(id, selectedId.value)
         const whole = selectedId.value !== before // a task picked just now: none of its details are here yet
@@ -735,6 +739,7 @@ export const useOfficeStore = defineStore('office', () => {
     events.value = []
     tasks.value = []
     approvals.value = []
+    rejectedApprovals.value = []
     offset.value = 0
     await refresh()
   }
@@ -781,7 +786,9 @@ export const useOfficeStore = defineStore('office', () => {
   }
   function ask(action, id) {
     confirm.value = { action, id }
-    reason.value = ''
+    // Taking a proposal that did not pass is a recorded risk: the reason starts filled in, and can be changed.
+    reason.value =
+      action === 'accept_risk' ? 'Saya sudah memeriksa hasilnya sendiri dan menerima risikonya.' : ''
     if (action === 'design-approve' || action === 'design-send') loadDesignEdits(id)
   }
   // The question before coding names what the owner changed, so it waits for this answer.
@@ -816,8 +823,10 @@ export const useOfficeStore = defineStore('office', () => {
     busy.value = true
     error.value = ''
     try {
-      if (['approve', 'reject'].includes(action))
+      if (['approve', 'accept_risk', 'reject'].includes(action))
         await post('/approvals/' + id, { decision: action, reason: reason.value || undefined })
+      else if (action === 'reopen')
+        await post('/approvals/' + id + '/reopen', { reason: reason.value || undefined })
       else if (action === 'design-approve' || action === 'design-reject')
         await post('/tasks/' + id + '/design-decision', {
           decision: action === 'design-approve' ? 'approve' : 'reject',
@@ -841,17 +850,21 @@ export const useOfficeStore = defineStore('office', () => {
         return
       } else await post('/tasks/' + id + '/' + action)
       notice.value =
-        action === 'approve'
-          ? selected.value?.branch
-            ? 'Proposal disetujui. Siamang membuat commit dan membuka PR.'
-            : 'Proposal disetujui. Patch tidak diterapkan.'
-          : action === 'design-approve'
-            ? designEdits.value?.items?.length
-              ? 'Desain dan diagram yang Anda ubah dikirim. Programmer mulai bekerja.'
-              : 'Desain disetujui. Programmer mulai bekerja.'
-            : action === 'design-reject'
-              ? 'Desain ditolak. Task dibatalkan.'
-              : 'Backend mengonfirmasi aksi ' + action
+        action === 'accept_risk'
+          ? 'Proposal diterima dengan risiko dan tercatat begitu. Siamang memasukkannya ke Git.'
+          : action === 'reopen'
+            ? 'Proposal dipulihkan dan kembali menunggu keputusan Anda.'
+            : action === 'approve'
+              ? selected.value?.branch
+                ? 'Proposal disetujui. Siamang membuat commit dan membuka PR.'
+                : 'Proposal disetujui. Patch tidak diterapkan.'
+              : action === 'design-approve'
+                ? designEdits.value?.items?.length
+                  ? 'Desain dan diagram yang Anda ubah dikirim. Programmer mulai bekerja.'
+                  : 'Desain disetujui. Programmer mulai bekerja.'
+                : action === 'design-reject'
+                  ? 'Desain ditolak. Task dibatalkan.'
+                  : 'Backend mengonfirmasi aksi ' + action
       confirm.value = null
       await refresh()
     } catch (e) {
@@ -973,6 +986,7 @@ export const useOfficeStore = defineStore('office', () => {
     selected,
     reports,
     approvals,
+    rejectedApprovals,
     events,
     cap,
     connected,

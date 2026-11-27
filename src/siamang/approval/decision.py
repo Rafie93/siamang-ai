@@ -1,13 +1,16 @@
 """ApprovalDecision: one explicit decision by one approver. Nothing is decided by default.
 
-* ``decision`` is ``approve`` or ``reject``; there is no default, ``maybe``,
-  ``auto``, ``force``, or override value.
+* ``decision`` is ``approve``, ``accept_risk``, or ``reject``; there is no
+  default, ``maybe``, ``auto``, or ``force`` value. ``accept_risk`` is the
+  approver's explicit choice to take a proposal whose QA, review, or loop did
+  not pass; it is recorded as such, never as a plain approval.
 * ``approver_id`` is a plain identifier (lower-case letters, digits,
   ``.``, ``_``, ``-``; at most 64 characters). It is the caller's statement
   of who decides. It is **not** authentication: whether that ID may decide
   is the service policy's call, and whether a real person stands behind it
   is outside Phase 19.
-* ``reason`` is optional for ``approve`` and required for ``reject``. It is
+* ``reason`` is optional for ``approve`` and required for ``reject`` and
+  ``accept_risk``. It is
   single-line text within :data:`REASON_LIMIT`; control characters,
   credential material, or machine paths are **refused**, never silently
   rewritten. A reason is a human note, not evidence.
@@ -31,6 +34,7 @@ _MACHINE_RE = re.compile(r"(?:^|[\s(\"'])(?:/|~/|[A-Za-z]:[\\/]|\\\\)")
 
 class Decision(StrEnum):
     APPROVE = "approve"
+    ACCEPT_RISK = "accept_risk"
     REJECT = "reject"
 
 
@@ -56,11 +60,12 @@ class ApprovalDecision:
         try:
             decision = Decision(self.decision)
         except ValueError:
-            raise ApprovalRequestError("decision must be approve or reject", details=("decision",)) from None
+            raise ApprovalRequestError("decision must be approve, accept_risk, or reject",
+                                       details=("decision",)) from None
         object.__setattr__(self, "decision", decision)
         if not isinstance(self.approver_id, str) or not APPROVER_ID_RE.fullmatch(self.approver_id):
             raise ApprovalRequestError("approver_id must be a plain identifier", details=("approver_id",))
-        object.__setattr__(self, "reason", check_reason(self.reason, decision is Decision.REJECT))
+        object.__setattr__(self, "reason", check_reason(self.reason, decision is not Decision.APPROVE))
 
     def to_dict(self) -> dict[str, Any]:
         return {"decision": str(self.decision), "approver_id": self.approver_id, "reason": self.reason}

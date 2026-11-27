@@ -82,7 +82,28 @@ class SendEdits(BaseModel):
 
 class DecisionBody(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
+    decision: Literal['approve', 'accept_risk', 'reject']
+    reason: str | None = Field(default=None, max_length=300)
+
+
+def rules_hold(request):
+    """Whether today's QA and Reviewer rules still re-derive the recorded findings."""
+    from siamang.approval.provenance import rederive
+    try:
+        rederive(request.plan, request.analysis, request.loop_result)
+    except Exception:  # noqa: BLE001 - any refusal means approve would refuse too
+        return False
+    return True
+
+
+class DesignDecisionBody(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
     decision: Literal['approve', 'reject']
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class ReopenBody(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
     reason: str | None = Field(default=None, max_length=300)
 
 
@@ -694,7 +715,7 @@ def create_app(settings: APISettings | None = None, *, models=None, authors=None
         return {'mode': mode, 'task': public(submission.task.to_dict()), 'scheduled': scheduled, 'reason': reason, 'observed_at': now()}
 
     @app.post('/v0/tasks/{task_id}/design-decision')
-    async def design_decision(task_id: str, body: DecisionBody, principal=Depends(permission('approve')),
+    async def design_decision(task_id: str, body: DesignDecisionBody, principal=Depends(permission('approve')),
                               db=Depends(database)):
         scoped_task(db, task_id, principal)
         return runtime.decide_design(task_id, principal, body.decision, body.reason)
@@ -770,20 +791,45 @@ def create_app(settings: APISettings | None = None, *, models=None, authors=None
                                "ORDER BY r.rowid LIMIT 100", (project_id,)).fetchall()
         items = []
         for row in rows:
-            _, _, loop = runtime.load_bundle(dict(row))
-            if not all((loop.final_patch, loop.final_qa_result, loop.final_review_result)):
+            try:
+                _, _, loop = runtime.load_bundle(dict(row))
+                if not all((loop.final_patch, loop.final_qa_result, loop.final_review_result)):
+                    continue
+                request = runtime.evidence(dict(row))
+            except RuntimeRefusal as exc:  # one unreadable proposal never hides the others
+                items.append({'run_id': row['run_id'], 'task_id': row['task_id'], 'eligible': False,
+                              'wait_reason': row['wait_reason'], 'decisions': [], 'error': exc.code})
                 continue
-            request = runtime.evidence(dict(row))
             stored = json.loads(row['report'] or '{}')
+            # Not eligible is not a dead end: the approver may take it as a recorded risk. Neither is a proposal
+            # whose findings today's rules no longer re-derive (it was made under an earlier version).
+            eligible = request.loop_result.passed and rules_hold(request)
             items.append({'run_id': row['run_id'], 'task_id': row['task_id'],
-                          'eligible': request.loop_result.passed, 'wait_reason': row['wait_reason'],
+                          'eligible': eligible, 'wait_reason': row['wait_reason'],
+                          'decisions': ['approve', 'reject'] if eligible else ['accept_risk', 'reject'],
                           'verification': (stored.get('verification') or {}).get('status'),
                           'recovery': (stored.get('recovery') or {}).get('status'),
                           'provenance': request.provenance.to_dict()})
-        return {'items': items}
+        # Rejected proposals of the task's latest run can be reopened and decided again.
+        rejected = []
+        for row in db.conn.execute("SELECT r.* FROM api_runs r JOIN tasks t ON t.task_id=r.task_id "
+                                   "WHERE t.project_id=? AND r.state='cancelled' AND t.status='cancelled' "
+                                   "AND r.bundle IS NOT NULL AND r.decision IS NOT NULL "
+                                   "AND r.rowid=(SELECT max(rowid) FROM api_runs WHERE task_id=r.task_id) "
+                                   "ORDER BY r.rowid DESC LIMIT 100", (project_id,)).fetchall():
+            decided = json.loads(row['decision'])
+            if decided.get('status') != 'rejected':
+                continue
+            rejected.append({'run_id': row['run_id'], 'task_id': row['task_id'], 'reason': decided.get('reason'),
+                             'approver_id': decided.get('approver_id'), 'evidence': decided.get('evidence')})
+        return {'items': items, 'rejected': public(rejected)}
 
     @app.post('/v0/approvals/{run_id}')
     async def decide(run_id: str, body: DecisionBody, principal=Depends(permission('approve'))):
         return public(runtime.decide(run_id, principal, body.decision, body.reason))
+
+    @app.post('/v0/approvals/{run_id}/reopen')
+    async def reopen(run_id: str, body: ReopenBody, principal=Depends(permission('approve'))):
+        return public(runtime.reopen(run_id, principal, body.reason))
 
     return app

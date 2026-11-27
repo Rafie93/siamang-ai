@@ -110,6 +110,7 @@ folder kerja Anda.
 | Hal | Perilaku |
 |---|---|
 | Lokasi | `<folder database>/workspaces/<project id>` |
+| Folder kerja task | `<folder database>/worktrees/<project id>/<task id>`: git worktree dengan HEAD terlepas (detached) pada commit awal run. Patch Programmer ditulis ke sini setiap putaran, sebelum QA dan Reviewer, tanpa commit. Di-reset untuk setiap patch, tetap ada jika ditolak, dihapus setelah publikasi berhasil |
 | Salinan paket paralel | `<folder database>/packages/<run id>`, tanpa `.git`, dihapus setelah selesai |
 | Saat Lead membaca repo | `fetch --prune`, lalu membaca objek Git `origin/<branch utama>`, tanpa mengubah folder kerja. Revisi dengan PR terbuka membaca branch PR itu |
 | Saat task mulai | `fetch --prune`, lalu pindah ke branch task dari `origin`, `reset --hard`, dan `clean -fdx` |

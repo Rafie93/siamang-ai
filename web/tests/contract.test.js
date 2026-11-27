@@ -59,3 +59,11 @@ it('checks the account shapes and never needs a token in them', () => {
   expect(validResponse('/settings/claude', 'GET', { ...claude, login: { state: 'x' } })).toBe(false)
   expect(validResponse('/settings/claude', 'GET', { installed: true, logged_in: true })).toBe(false)
 })
+
+it('accepts a decision taken with risk and a reopened proposal', () => {
+  const decided = { approval_id: 'apr_1', status: 'approved_with_risk', provenance: {} }
+  expect(validResponse('/approvals/req_x', 'POST', decided)).toBe(true)
+  expect(validResponse('/approvals/req_x', 'POST', { ...decided, status: 'forced' })).toBe(false)
+  expect(validResponse('/approvals/req_x/reopen', 'POST', { run_id: 'req_x', state: 'waiting' })).toBe(true)
+  expect(validResponse('/approvals/req_x/reopen', 'POST', { run_id: 'req_x', state: 'cancelled' })).toBe(false)
+})

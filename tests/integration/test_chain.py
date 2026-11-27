@@ -112,7 +112,7 @@ def test_positive_end_to_end_approval(db, root):
     assert result.approver_id == APPROVER and APPROVER in c.service.policy.authorized_approvers
     assert result.requirements == REQUIREMENTS  # every mandatory evidence requirement was checked
     assert dict(result.evidence) == {"qa_status": "pass", "review_status": "pass", "loop_status": "pass",
-                                     "loop_stop_reason": "success"}
+                                     "loop_stop_reason": "success", "rules": "current"}
     assert result.provenance == c.request.provenance and result.seal.startswith("hmac-sha256:")
     c.service.verify(result, c.request)
 

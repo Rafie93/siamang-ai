@@ -1051,8 +1051,8 @@ def cmd_approval(args: argparse.Namespace) -> int:
         return 0
     policy = info["policy"]
     rows = [
-        ("decisions", "approve, reject (explicit only)"),
-        ("statuses", "approved, rejected"),
+        ("decisions", "approve, accept_risk, reject (explicit only)"),
+        ("statuses", "approved, approved_with_risk, rejected"),
         ("default approvers", "none (nobody may approve until a policy names approvers)"),
         ("evidence for approve", "QA pass, review pass, loop pass + success, verified chain"),
         ("max reason length", str(policy["max_reason_length"])),

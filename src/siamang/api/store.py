@@ -258,6 +258,15 @@ class RunStore:
         self.db.conn.execute('INSERT INTO api_run_events(run_id,task_id,timestamp,payload) VALUES (?,?,?,?)',
                              (run_id, task_id, now(), json.dumps(payload, sort_keys=True)))
 
+    def last_wait_reason(self, run_id):
+        """Why the run last waited, from its own history: a decision clears the column, the history keeps it."""
+        for r in self.db.conn.execute('SELECT payload FROM api_run_events WHERE run_id=? ORDER BY position DESC',
+                                      (run_id,)).fetchall():
+            reason = json.loads(r['payload']).get('wait_reason')
+            if reason:
+                return reason
+        return None
+
     def get(self, run_id):
         row = self.db.conn.execute('SELECT * FROM api_runs WHERE run_id=?', (run_id,)).fetchone()
         return dict(row) if row else None

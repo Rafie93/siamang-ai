@@ -182,7 +182,8 @@ def test_same_inputs_give_the_same_semantics(setup):
     assert len({lp.final_review_result.content_hash for lp in loops}) == 1
     assert len({lp.content_hash for lp in loops}) == 1
     assert {json.dumps(dict(r.evidence), sort_keys=True) for r in results} == {json.dumps(
-        {"loop_status": "pass", "loop_stop_reason": "success", "qa_status": "pass", "review_status": "pass"},
+        {"loop_status": "pass", "loop_stop_reason": "success", "qa_status": "pass", "review_status": "pass",
+         "rules": "current"},
         sort_keys=True)}
     assert len({r.approval_id for r in results}) == 5  # identity is generated; semantics are not
 

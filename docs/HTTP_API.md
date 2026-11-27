@@ -160,6 +160,12 @@ it is in `kind`.
   sandbox when it is enabled; without it, the result has none, as for any run. To publish later, add a remote in that
   folder and push `main`.
 
+While a task is worked on, each Programmer round's patch is also written to the task's own folder,
+`<database dir>/worktrees/<project id>/<task id>`: a Git worktree on a detached HEAD at the commit the run started
+from, so the code is on disk before QA, the Reviewer, and the final approval. Nothing there is committed, and the
+folder is reset for every patch. Publishing still writes from the sealed bundle into the project folder. A rejected
+task keeps its folder; a published one has it removed. The path is not returned by the API.
+
 The Lead then reads a bounded view of the repository and asks what the work needs. The spec moves
 through `thinking`, `gathering`, `pending_approval`, `approved`, or `failed`. `POST .../intake/messages`
 answers, and `POST .../intake/approve` (`approve` permission) approves. Until then `POST /v0/tasks`
@@ -429,8 +435,9 @@ started model call may finish before the worker stops; its proposal is discarded
 | POST | `/v0/tasks/{task_id}/retry` | retry; counted requeue only, no execution |
 | POST | `/v0/tasks/{task_id}/work-division` | run; 202, asks for the work division again and keeps every other design document; 409 `design_not_pending` unless a design waits at the gate |
 | GET | `/v0/tasks/{task_id}/reports` | read; plan, analysis, loop, patch, static QA, review, plus (each `null` when the run did not record it) `verification`, `recovery`, `programmer_sandbox` |
-| GET | `/v0/approvals?project_id=...` | read; waiting proposals with complete evidence and eligibility |
-| POST | `/v0/approvals/{run_id}` | approve; explicit approve/reject through ApprovalService |
+| GET | `/v0/approvals?project_id=...` | read; waiting proposals with complete evidence, eligibility, and the `decisions` each allows (`approve` or `accept_risk`, plus `reject`); `rejected`: final-gate rejections of each task's latest run that can be reopened. A proposal whose findings today's rules no longer re-derive is listed with `accept_risk`; one whose sealed evidence cannot be read is listed with `error: evidence_invalid` and no decision, and never hides the others |
+| POST | `/v0/approvals/{run_id}` | approve; explicit `approve`, `accept_risk` (reason required; for evidence that did not pass, published with a risk note), or `reject` through ApprovalService |
+| POST | `/v0/approvals/{run_id}/reopen` | approve; a rejected final proposal goes back to waiting (task `cancelled → waiting`) with the same sealed evidence, to be decided again. The rejection stays in the sealed decision log (`/autonomy`, outcome `reopened`). 409 `reopen_not_available` for a design rejection, a cancel, or an older run |
 
 List limits are 1–100. No fake progress percentage is advertised. Lifecycle events
 use per-task `seq`; execution events have their own `position` cursor; the event

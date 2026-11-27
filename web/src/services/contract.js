@@ -53,10 +53,12 @@ export function validResponse(path, method, data) {
     if (route.endsWith('/run')) return typeof data.run_id === 'string' && data.state === 'scheduled'
     if (route.endsWith('/cancel')) return task(data) && data.status === 'cancelled'
     if (route.endsWith('/retry')) return task(data.task) && data.scheduled === false
+    if (/^\/approvals\/[^/]+\/reopen$/.test(route))
+      return data.state === 'waiting' && typeof data.run_id === 'string'
     if (route.startsWith('/approvals/'))
       return (
         typeof data.approval_id === 'string' &&
-        ['approved', 'rejected'].includes(data.status) &&
+        ['approved', 'approved_with_risk', 'rejected'].includes(data.status) &&
         !!data.provenance
       )
   }

@@ -55,7 +55,7 @@ from siamang.documents.lead import (
     ask_lead,
 )
 from siamang.jsondata import thaw
-from siamang.log import redact
+from siamang.log import get_logger, redact
 import siamang.models.metering as metering
 from siamang.models.errors import ModelError
 from siamang.programmer.policy import ProgrammingPolicy
@@ -78,6 +78,8 @@ from . import autonomy, ci_repair, recover, verify
 from .parallel import ONE_ROUND, QA_POLICY, INTEGRATION_REVIEW, INPUT_DESIGN_BYTES, SPEC_BYTES, Merged, PackageRun, PackageStopped, commit_groups, merge_patches, with_planned_paths
 from .store import RunStore, now
 from .stream import ChangeHub
+
+logger = get_logger('api.runtime')
 
 
 class RuntimeRefusal(Exception):
@@ -167,7 +169,21 @@ def _blockers(loop):
     return [f"{f.path or 'umum'}: {f.message} ({f.code})" for f in findings[:MAX_BLOCKERS]]
 
 
-def _pull_request_body(task, patch, loop, debt='', actor=None, report=None):
+# A proposal the owner took although its checks did not pass is published too, and says so wherever it lands.
+APPROVED_STATUSES = ('approved', 'approved_with_risk')
+
+
+def _risk_note(decided):
+    if decided.get('status') != 'approved_with_risk':
+        return ''
+    evidence = decided.get('evidence') or {}
+    return (f"\n\nDiterima dengan risiko oleh {decided.get('approver_id')}: QA {evidence.get('qa_status')}, "
+            f"Reviewer {evidence.get('review_status')}, loop {evidence.get('loop_status')}"
+            + ("; aturan QA/Reviewer sudah berubah sejak proposal ini dibuat" if evidence.get('rules') == 'changed' else '')
+            + f". Alasan: {decided.get('reason')}")
+
+
+def _pull_request_body(task, patch, loop, debt='', actor=None, report=None, risk=''):
     qa, review = loop.final_qa_result, loop.final_review_result
     ran, signed = autonomy.approver_note(actor, report)
     files = '\n'.join(f'- `{c.path}` ({c.operation})' for c in patch.changes)
@@ -186,7 +202,7 @@ def _pull_request_body(task, patch, loop, debt='', actor=None, report=None):
 {ran}
 
 {debt}
-{signed}
+{signed}{risk}
 ''')
 
 
@@ -215,6 +231,7 @@ class Runtime:
         self._repos = repos or RepoClient()
         self._background = None
         self._chat_pool = None  # the owner's chats with agents: never behind the Lead's intake, never on the run's worker
+        self._mirror_lock = threading.Lock()  # a project's worktree list is shared by its tasks' folders
         self._chatting = set()  # threads waiting for an agent's answer, as (project_id, task_id, agent)
         self._chat_lock = threading.Lock()
         self._busy = threading.Lock()
@@ -714,6 +731,8 @@ class Runtime:
                 design = stored
                 analysis = with_planned_paths(analysis, _owner_texts(spec, design))
 
+                runtime = self
+
                 class TrackedProgrammer(Programmer):
                     iteration = 0
                     last = None
@@ -723,6 +742,8 @@ class Runtime:
                         phase('programming', self.iteration)
                         with metering.activity('programmer', 'programming'):
                             self.last = super().program(request)
+                        if repo:  # each round's files land in the task's folder, before QA and the Reviewer see them
+                            runtime._mirror(project.root_path, task, getattr(self.last, 'patch', None))
                         return self.last
 
                 programmer = TrackedProgrammer(engine, models=self.models('programmer'), policy=MODEL_POLICY,
@@ -838,6 +859,8 @@ class Runtime:
                                          [q for q in asked.unknowns if not q.startswith(SYSTEM_NOTES)][:6])
                     return None
                 patch, qa, review = loop.final_patch, loop.final_qa_result, loop.final_review_result
+                if repo:  # the folder ends on the patch that goes to approval, whichever path made it
+                    self._mirror(project.root_path, task, patch)
                 store.save_documents(run_id, task_id, programmer_documents(patch) + qa_documents(qa) + review_documents(review))
                 changes = [dict(path=c.path, operation=str(c.operation), after_content=clip(c.after_content or ''))
                            for c in (patch.changes if patch else ())]
@@ -1383,6 +1406,45 @@ class Runtime:
                 self._submit_publish(run_id)
             return decided
 
+    def reopen(self, run_id, principal, reason):
+        """A proposal its approver rejected goes back to waiting, so it can be decided again: the same sealed evidence.
+
+        Only a final-gate rejection qualifies (a design rejection or a cancel has no proposal to decide). The old
+        decision stays in the sealed decision log; the run's own decision is cleared so a new one can be recorded.
+        """
+        with Database(self.settings.database) as db:
+            store, engine = RunStore(db), TaskEngine(db, ProjectRegistry(db))
+            with db.transaction():
+                row = store.get(run_id)
+                if not row:
+                    raise RuntimeRefusal('not_found', 404)
+                task = engine.get(row['task_id'])
+                if not principal.allows_project(task.project_id):
+                    raise RuntimeRefusal('forbidden', 403)
+                if not row['decision'] or not row['bundle'] or row['state'] != 'cancelled' or task.status != 'cancelled':
+                    raise RuntimeRefusal('reopen_not_available')
+                sealed = json.dumps([row['decision'], row['decision_input'], row['decision_actor']], separators=(',', ':'))
+                if not hmac.compare_digest(self._sign(run_id, row['task_id'], sealed), row['decision_seal'] or ''):
+                    raise RuntimeRefusal('decision_invalid')
+                previous = json.loads(row['decision'])
+                if previous.get('status') != 'rejected':
+                    raise RuntimeRefusal('reopen_not_available')
+                if store.latest(task.task_id)['run_id'] != run_id:
+                    raise RuntimeRefusal('reopen_not_available')  # a later run of the task is the one to decide on
+                self.load_bundle(row)  # the evidence must still hold before anyone is asked to decide on it again
+                self._decide(store, run_id, task.task_id, Gate.PUBLISH, 'reopened', principal.identity,
+                             reasons=[reason] if reason else [],
+                             payload=dict(previous_status='rejected', previous_actor=row['decision_actor'],
+                                          previous_reason=previous.get('reason'),
+                                          previous_approval_id=previous.get('approval_id')))
+                db.conn.execute('UPDATE api_runs SET decision=NULL,decision_input=NULL,decision_actor=NULL,decision_seal=NULL '
+                                'WHERE run_id=?', (run_id,))
+                wait_reason = store.last_wait_reason(run_id) or 'approval_required'
+                engine.reopen(task.task_id, reason=wait_reason)
+                store.update(run_id, state='waiting', wait_reason=wait_reason,
+                             phase='awaiting_approval' if wait_reason == 'approval_required' else 'blocked')
+            return dict(run_id=run_id, task_id=task.task_id, state='waiting', wait_reason=wait_reason)
+
     def _record_decision(self, db, store, engine, run_id, row, task, request, policy, actor, decision, reason, decision_input):
         service = ApprovalService(engine, policy=policy, seal_key=self.settings.seal_key)
         result = service.decide(request, ApprovalDecision(decision, actor, reason))
@@ -1432,6 +1494,32 @@ class Runtime:
 
     def _workspace(self, project_id):
         return self.settings.database.parent / 'workspaces' / project_id
+
+    def task_folder(self, project_id, task_id):
+        """Where a task's files are while it is worked on. Outside the project folder: its checkout never sweeps it."""
+        return self.settings.database.parent / 'worktrees' / project_id / task_id
+
+    def _mirror(self, root, task, patch):
+        """Write the Programmer's latest patch to the task's own folder, so its work is on disk as it goes.
+
+        Best effort: the run's evidence is the sealed bundle, and publishing still writes from it after approval.
+        A folder that cannot be made or written is logged and the run goes on.
+        """
+        if not patch or not patch.changes:
+            return
+        try:
+            with self._mirror_lock:
+                folder = self._repos.task_folder(root, self.task_folder(task.project_id, task.task_id))
+                write_changes(folder, patch)
+        except (RepoError, OSError) as exc:
+            logger.warning('task folder task=%s: not written (%s)', task.task_id, getattr(exc, 'code', type(exc).__name__))
+
+    def _drop_task_folder(self, root, task):
+        try:
+            with self._mirror_lock:
+                self._repos.remove_task_folder(root, self.task_folder(task.project_id, task.task_id))
+        except (RepoError, OSError):
+            pass
 
     def create_project(self, name, repository=None):
         """Register now, set up in the background. The workspace directory always belongs to Siamang.
@@ -1632,8 +1720,10 @@ class Runtime:
             task_id = row['task_id']
             try:
                 task = TaskEngine(db, ProjectRegistry(db)).get(task_id)
-                if not row['decision'] or json.loads(row['decision']).get('status') != 'approved':
+                decided = json.loads(row['decision'] or '{}')
+                if decided.get('status') not in APPROVED_STATUSES:
                     raise RepoError('not_approved')
+                risk = _risk_note(decided)
                 _, _, loop = self.load_bundle(row)
                 patch, repo, branch = loop.final_patch, store.repo(task.project_id), store.branch(task_id)
                 root, local = task_root(store, task), is_local(repo)
@@ -1646,7 +1736,7 @@ class Runtime:
                     groups = commit_groups(store.work_packages(run_id), patch) or [(title, paths)]
                     for label, group in groups:
                         self._repos.commit_paths(root, branch['branch'], base=repo['default_branch'], paths=group,
-                                           message=f'{label}\n\n{patch.summary}', author_name=name, author_email=email)
+                                           message=f'{label}\n\n{patch.summary}{risk}', author_name=name, author_email=email)
                     sha = self._repos.local_revision(root, branch['branch']) if local else self._repos.push(root, branch['branch'])
                     with db.transaction():
                         store.update_branch(task_id, commit_sha=sha)
@@ -1655,14 +1745,14 @@ class Runtime:
                     name, email = LOCAL_AUTHOR
                     self._repos.merge_local(root, branch['branch'], base=repo['default_branch'], author_name=name,
                                             author_email=email, message=f"{title}\n\nBranch {branch['branch']}, "
-                                                                        f"disetujui oleh {row['decision_actor']}.")
+                                                                        f"disetujui oleh {row['decision_actor']}.{risk}")
                     pull = None
                 else:
                     pull = self._repos.find_pull_request(repo['repository'], branch['branch'])
                     if pull is None or pull.state != 'OPEN':
                         pull = self._repos.open_pull_request(repo['repository'], branch['branch'], base=repo['default_branch'],
                                                              title=title, body=_pull_request_body(task, patch, loop, recover.debt_of(row['report']),
-                                                                                                  row['decision_actor'], row['report']))
+                                                                                                  row['decision_actor'], row['report'], risk))
             except RepoError as exc:
                 with db.transaction():
                     store.update_branch(task_id, publication='failed', error=exc.code)
@@ -1670,6 +1760,8 @@ class Runtime:
                 with db.transaction():
                     store.update_branch(task_id, publication='failed', error=type(exc).__name__)
             else:
+                # Before the state changes: a reader that sees "published" also sees the CI state that follows it.
+                self._drop_task_folder(root, task)  # the work now lives in the project folder (and its pull request)
                 with db.transaction():
                     store.update_branch(task_id, publication='published', error=None, commit_sha=sha,
                                         pr_number=pull.number if pull else None, pr_url=pull.url if pull else None)

@@ -43,6 +43,16 @@ export const ERROR_TEXT = {
   patch_stale: 'File di repo sudah berubah sejak patch dibuat.',
   redivide_failed: 'Pembagian kerja belum bisa diulang. Coba lagi.',
   design_not_pending: 'Diagram task ini sedang tidak bisa diubah.',
+  approval_not_eligible:
+    'Proposal ini belum lolos QA/Review. Pakai Approve untuk menerimanya dengan risiko, atau muat ulang halaman.',
+  approval_not_pending: 'Proposal ini sudah tidak menunggu keputusan.',
+  evidence_invalid:
+    'Bukti proposal ini tidak bisa dibaca atau segelnya tidak cocok, jadi tidak bisa diputuskan dari sini.',
+  approval_provenance_invalid:
+    'Pemeriksaan ulang tidak cocok dengan bukti tercatat (misalnya aturan berubah). Pakai Approve dengan risiko.',
+  approval_already_decided: 'Proposal ini sudah diputuskan. Pulihkan dulu jika ingin memutuskan ulang.',
+  reopen_not_available:
+    'Proposal ini tidak bisa dipulihkan: hanya proposal yang ditolak di persetujuan akhir, dari run terakhir task-nya.',
   document_changed:
     'Dokumen ini sudah berubah sejak editor dibuka. Salin kode Anda, tutup editor, lalu buka lagi.',
   diagram_invalid: 'Kode diagram tidak bisa disimpan: kosong, terlalu panjang, atau memuat baris ```.',

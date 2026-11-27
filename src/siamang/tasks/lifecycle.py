@@ -8,10 +8,13 @@
       │
       └──retry── failed ◄──fail── queued | running | waiting
                  cancelled ◄──cancel── queued | running | waiting
+                 cancelled ──reopen──► waiting
 
-``completed`` and ``cancelled`` are final. ``failed`` is final except for
-the explicit, counted ``retry`` action (``failed → queued``). Anything not in
-:data:`TRANSITIONS` is refused.
+``completed`` is final. ``cancelled`` is final except for the explicit
+``reopen`` action (``cancelled → waiting``), which the API allows only for a
+proposal an approver rejected, so it can be decided again. ``failed`` is final
+except for the explicit, counted ``retry`` action (``failed → queued``).
+Anything not in :data:`TRANSITIONS` is refused.
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ class TaskAction(StrEnum):
     FAIL = "fail"
     CANCEL = "cancel"
     RETRY = "retry"
+    REOPEN = "reopen"
 
 
 S = TaskStatus
@@ -57,6 +61,7 @@ TRANSITIONS: Mapping[TaskAction, tuple[frozenset[TaskStatus], TaskStatus]] = Map
     TaskAction.FAIL: (frozenset({S.QUEUED, S.RUNNING, S.WAITING}), S.FAILED),
     TaskAction.CANCEL: (frozenset({S.QUEUED, S.RUNNING, S.WAITING}), S.CANCELLED),
     TaskAction.RETRY: (frozenset({S.FAILED}), S.QUEUED),
+    TaskAction.REOPEN: (frozenset({S.CANCELLED}), S.WAITING),
 })
 
 # The event each action appends (task creation appends task.accepted).
@@ -68,6 +73,7 @@ EVENTS: Mapping[TaskAction, EventType] = MappingProxyType({
     TaskAction.FAIL: EventType.TASK_FAILED,
     TaskAction.CANCEL: EventType.TASK_CANCELLED,
     TaskAction.RETRY: EventType.TASK_RETRY_REQUESTED,
+    TaskAction.REOPEN: EventType.TASK_WAITING,
 })
 
 # Every allowed (from, to) edge, derived from TRANSITIONS.

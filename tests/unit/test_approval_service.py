@@ -68,7 +68,8 @@ def test_positive_approval(setup):
     result = svc.decide(req, approve(reason="QA and review both pass."))
     assert result.status is ApprovalStatus.APPROVED and result.approver_id == APPROVER
     assert result.provenance == req.provenance and dict(result.evidence) == {
-        "qa_status": "pass", "review_status": "pass", "loop_status": "pass", "loop_stop_reason": "success"}
+        "qa_status": "pass", "review_status": "pass", "loop_status": "pass", "loop_stop_reason": "success",
+        "rules": "current"}
     assert result.approval_id.startswith("apr_") and result.reason == "QA and review both pass."
     svc.verify(result, req)
     assert snapshot(req) == before and tree(setup.root) == files and setup.world.engine.get(task.task_id) == task
@@ -399,3 +400,46 @@ def test_constructor_guards(setup):
     for key in (b"short", "k" * 32, bytearray(32)):
         with pytest.raises(TypeError):
             ApprovalService(setup.world.engine, seal_key=key)
+
+
+# --- accept_risk: an explicit decision on evidence that did not pass ---------------------------------
+
+
+def _accept_risk(reason="Saya terima risikonya."):
+    from siamang.approval import ApprovalDecision
+    return ApprovalDecision("accept_risk", APPROVER, reason)
+
+
+def test_accept_risk_takes_a_concern_and_records_it(setup):
+    req = approval_request(setup, loop_result(setup, CONCERN, policy=LoopPolicy(retry_statuses=set())))
+    svc = service(setup)
+    assert refused(svc.decide, req, approve()) is C.NOT_ELIGIBLE
+    result = svc.decide(req, _accept_risk())
+    assert result.status is ApprovalStatus.APPROVED_WITH_RISK and result.approved and result.requirements == ()
+    assert result.evidence["review_status"] == "concern" and result.evidence["rules"] == "current"
+    svc.verify(result, req)
+
+
+def test_accept_risk_needs_a_reason_and_never_hides_a_clean_approval(setup):
+    from siamang.approval import ApprovalDecision
+    with pytest.raises(ApprovalError):
+        ApprovalDecision("accept_risk", APPROVER)
+    assert refused(service(setup).decide, approval_request(setup), _accept_risk()) is C.NOT_ELIGIBLE
+
+
+def test_findings_that_no_longer_rederive_are_only_taken_as_a_recorded_risk(setup):
+    # Today's rules disagree with the recorded findings: under another rule version, or forged. Approve refuses both;
+    # accept_risk takes it and says the rules changed. (The HTTP runtime only ever passes chains it sealed itself.)
+    honest = loop_result(setup, CONCERN, policy=LoopPolicy(retry_statuses=set()))
+    drifted = approval_request(setup, fabricate(honest, review={"status": "pass", "findings": ()}))
+    svc = service(setup)
+    assert refused(svc.decide, drifted, approve()) is C.PROVENANCE_INVALID
+    result = svc.decide(drifted, _accept_risk())
+    assert result.status is ApprovalStatus.APPROVED_WITH_RISK and result.evidence["rules"] == "changed"
+    svc.verify(result, drifted)
+
+
+def test_a_stale_chain_is_refused_even_as_a_risk(setup):
+    req = approval_request(setup, loop_result(setup, CONCERN, policy=LoopPolicy(retry_statuses=set())))
+    object.__setattr__(req, "loop_result", loop_result(setup, unrelated(1), policy=LoopPolicy(retry_statuses=set())))
+    assert refused(service(setup).decide, req, _accept_risk()) is C.PROVENANCE_INVALID

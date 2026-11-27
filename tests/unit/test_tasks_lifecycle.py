@@ -6,7 +6,7 @@ import pytest
 
 from siamang.contracts import OUTBOUND
 from siamang.tasks import TRANSITIONS, InvalidTransitionError, TaskAction, TaskStatus
-from siamang.tasks.lifecycle import EDGES, EVENTS, FINAL, plan
+from siamang.tasks.lifecycle import EDGES, EVENTS, plan
 
 S = TaskStatus
 EXPECTED_EDGES = {
@@ -14,6 +14,7 @@ EXPECTED_EDGES = {
     (S.RUNNING, S.COMPLETED), (S.RUNNING, S.FAILED), (S.RUNNING, S.WAITING), (S.RUNNING, S.CANCELLED),
     (S.WAITING, S.QUEUED), (S.WAITING, S.RUNNING), (S.WAITING, S.CANCELLED), (S.WAITING, S.FAILED),
     (S.FAILED, S.QUEUED),  # only via the explicit retry action
+    (S.CANCELLED, S.WAITING),  # only via the explicit reopen action (a rejected proposal decided again)
 }
 
 
@@ -48,8 +49,10 @@ def test_examples_that_must_fail(current, action):
 
 
 def test_final_statuses_have_no_way_out():
-    for status in FINAL:
-        assert not any(src == status for src, _ in EDGES)
+    assert not any(src == S.COMPLETED for src, _ in EDGES)
+    # cancelled leaves only through reopen, back to waiting
+    assert [a for a, (srcs, _) in TRANSITIONS.items() if S.CANCELLED in srcs] == [TaskAction.REOPEN]
+    assert TRANSITIONS[TaskAction.REOPEN][1] is S.WAITING
     # failed leaves only through retry
     assert [a for a, (srcs, _) in TRANSITIONS.items() if S.FAILED in srcs] == [TaskAction.RETRY]
 

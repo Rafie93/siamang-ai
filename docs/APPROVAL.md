@@ -51,7 +51,7 @@ service.verify(result, request)                                               # 
   `authorized`, or override. Authority comes only from the service's
   policy.
 
-## 3. Evidence requirements (strict, no override)
+## 3. Evidence requirements (strict for `approve`)
 
 An `approve` requires all of these (`policy.REQUIREMENTS`):
 
@@ -68,9 +68,29 @@ If any requirement fails, the decision is refused. A consistent chain with
 non-passing evidence (QA fail, review fail, concern, or inconclusive; a loop
 stopped on `max_iterations`, `no_progress`, ...) raises
 `approval_not_eligible`. It can still be **rejected** by an authorized
-approver; rejecting a valid chain is a legitimate decision. There is no
-`force_approve`, `emergency`, `skip_qa`, `skip_review`, magic approver,
-override flag, or expiry. A secret or forbidden path in the patch fails
+approver; rejecting a valid chain is a legitimate decision.
+
+It can also be taken with **`accept_risk`**: an authorized approver's explicit
+choice, with a required reason, to take a proposal whose evidence did not pass.
+The chain is still verified in full (provenance, re-derivation, safety); only
+the passing statuses are not required. The result has status
+`approved_with_risk`, states the failing evidence, lists no requirement, and is
+sealed like any other. `accept_risk` on evidence that did pass is refused
+(`approve` it instead), so a risk never hides a clean approval and an approval
+never hides a risk. The HTTP runtime publishes it like an approval and writes
+"Diterima dengan risiko" with the evidence and reason into the commit and pull
+request. There is no `force_approve`, `emergency`, `skip_qa`, `skip_review`,
+magic approver, or expiry.
+
+Every result's `evidence` also states `rules`: `current` when today's QA and
+Reviewer rules re-derive the recorded findings, `changed` when they no longer
+do (the proposal was made under an earlier version's rules). `approve` needs
+`current`. `accept_risk` may take `changed`; the provenance hashes and the
+patch's own safety checks must still hold, and the result says `changed`.
+Inside the service, rule drift and a forged but self-consistent chain look the
+same; the HTTP runtime only passes chains from bundles it sealed itself, so
+there it can only be drift. A result recorded before `rules` existed reads as
+`current`. A secret or forbidden path in the patch fails
 Phase 15 re-validation, and no approver can authorize past that.
 
 ## 4. Provenance and integrity
@@ -246,7 +266,7 @@ override, a reason-less rejection, or an applying policy.
 |---|---|
 | AP1 | Approval authorizes one loop's final proposal by explicit decision; it never applies, executes, commits, merges, or deploys |
 | AP2 | No automatic, default, or implicit approval; a passing loop is only eligible |
-| AP3 | Approve requires QA, review, and loop pass with stop reason `success`; there is no override of any kind |
+| AP3 | Approve requires QA, review, and loop pass with stop reason `success`. Anything else is either rejected or taken as `accept_risk` (`approved_with_risk`, reason required, failing evidence recorded); there is no silent override |
 | AP4 | Authority comes only from an explicit, finite approver set in the service policy; empty means nobody; no wildcard or magic actor |
 | AP5 | `approver_id` is caller context, not authentication; documented as such |
 | AP6 | Provenance = IDs + recomputed content hashes of every artifact, bound to the loop's last evaluated round |

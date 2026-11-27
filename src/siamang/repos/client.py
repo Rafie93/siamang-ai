@@ -230,6 +230,36 @@ class RepoClient:
             raise
         return self._git('rev-parse', 'HEAD', cwd=root).strip()
 
+    # -- a task's own folder: the Programmer's files as it works -----------------------------
+    #
+    # A linked worktree outside the project's folder, on a detached HEAD: the task branch stays free for the project
+    # folder, and nothing here commits. Only Siamang writes in it; it is reset to the run's start for every patch.
+
+    def task_folder(self, root, folder) -> Path:
+        """``folder`` as a clean checkout of the commit ``root`` is on now, created when it does not exist."""
+        root, folder = Path(root), Path(folder)
+        commit = self._git('rev-parse', '--verify', 'HEAD^{commit}', cwd=root, code='checkout_failed').strip()
+        if (folder / '.git').exists():
+            self._git('checkout', '--force', '--detach', commit, '--', cwd=folder, code='checkout_failed')
+            self._git('clean', '-fd', cwd=folder, code='checkout_failed')  # ignored files (node_modules) stay
+        else:
+            if folder.exists():
+                shutil.rmtree(folder)  # a half-made folder from an interrupted attempt: it never held a checkout
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            self._git('worktree', 'prune', cwd=root)
+            self._git('worktree', 'add', '--force', '--detach', str(folder), commit, cwd=root, code='checkout_failed')
+        return folder
+
+    def remove_task_folder(self, root, folder):
+        folder = Path(folder)
+        if not folder.exists():
+            return
+        try:
+            self._git('worktree', 'remove', '--force', str(folder), cwd=root)
+        except RepoError:
+            shutil.rmtree(folder, ignore_errors=True)
+            self._git('worktree', 'prune', cwd=root)
+
     def files(self, root, limit=300):
         return self._git('ls-files', '-z', cwd=root).split('\0')[:-1][:limit]
 
