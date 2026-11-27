@@ -83,3 +83,10 @@ it('allows the account settings on exactly their routes', () => {
   expect(permitted('POST', '/v0/settings/claude/logout')).toBe(false)
   expect(permitted('GET', '/v0/settings/github/token')).toBe(false)
 })
+
+it('lets a rejected proposal be reopened, and nothing else under it', () => {
+  expect(permitted('POST', '/v0/approvals/req_abc123')).toBe(true)
+  expect(permitted('POST', '/v0/approvals/req_abc123/reopen')).toBe(true)
+  expect(permitted('GET', '/v0/approvals/req_abc123/reopen')).toBe(false)
+  expect(permitted('POST', '/v0/approvals/req_abc123/delete')).toBe(false)
+})
